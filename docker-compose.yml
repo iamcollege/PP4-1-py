@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    container_name: pp4_programs
+    ports:
+      - "8501:8501"
+    environment:
+      - DB_PATH=/app/data/dop.db
+      - STREAMLIT_SERVER_HEADLESS=true
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
