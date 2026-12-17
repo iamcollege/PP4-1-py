@@ -58,6 +58,18 @@ USERS = [
     ("s_ivanova", "Иванова Анна (сотрудник)", "сотрудник", "JLpt5ixa"),
     ("s_petrov", "Петров Денис (сотрудник)", "сотрудник", "JLpt5ixa"),
     ("m_sokolova", "Соколова Мария (методист)", "методист", "JLpt5ixa"),
+    # педагоги из дампа kadri — сотрудники с логином = фамилия транслитом
+    ("vaganova", "Ваганова Ольга Юрьевна", "сотрудник", "JLpt5ixa"),
+    ("voropaeva", "Воропаева Наталья Аркадьевна", "сотрудник", "JLpt5ixa"),
+    ("gubinskaya", "Губинская Анастасия Романовна", "сотрудник", "JLpt5ixa"),
+    ("ermolina", "Ермолина Лариса Владимировна", "сотрудник", "JLpt5ixa"),
+    ("zarubina", "Зарубина Юлия Васильевна", "сотрудник", "JLpt5ixa"),
+    ("pertseva", "Перцева Елена Владимировна", "сотрудник", "JLpt5ixa"),
+    ("plotnikova", "Плотникова Кристина Романовна", "сотрудник", "JLpt5ixa"),
+    ("rachinskaya", "Рачинская Маргарита Евгеньевна", "сотрудник", "JLpt5ixa"),
+    ("khlamova", "Хламова Ольга Васильевна", "сотрудник", "JLpt5ixa"),
+    ("cherepenko", "Черепенко Роман Валентинович", "сотрудник", "JLpt5ixa"),
+    ("shergina", "Шергина Ирина Геннадьевна", "сотрудник", "JLpt5ixa"),
 ]
 
 PROGRAMS = []  # в базе только программы с сайта (добавляет site_import.py)
@@ -68,7 +80,7 @@ GROUPS = []    # группы заводит сотрудник в прилож�
 
 
 def hash_pw(password: str) -> str:
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+    return hashlib.sha256(password.strip().encode("utf-8")).hexdigest()
 
 
 def create_schema(conn: sqlite3.Connection) -> None:

@@ -89,6 +89,42 @@ def slug_persist(title: str) -> str:
     return re.sub(r"_+", "_", s).strip("_") or "prog"
 
 
+def translit_slug(title: str) -> str:
+    TR = {
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+        "ж": "zh", "з": "z", "и": "i", "й": "i", "к": "k", "л": "l", "м": "m",
+        "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+        "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "sch",
+        "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+    }
+    out = []
+    for ch in title.strip().lower():
+        if ch in TR:
+            out.append(TR[ch])
+        elif ch.isascii() and ch.isalnum():
+            out.append(ch)
+        else:
+            out.append("_")
+    s = "".join(out)
+    s = re.sub(r"_+", "_", s).strip("_")
+    return s or "prog"
+
+
+def unique_slugs(titles: list[str]) -> dict[str, str]:
+    """Название -> имя файла (без расширения), уникально: повторы получают _2, _3."""
+    used: dict[str, int] = {}
+    mapping: dict[str, str] = {}
+    for t in titles:
+        base = translit_slug(t)
+        if base in used:
+            used[base] += 1
+            base = f"{base}_{used[base] + 1}"
+        else:
+            used[base] = 1
+        mapping[t] = base
+    return mapping
+
+
 def get_id(conn: sqlite3.Connection, table: str, column: str, value) -> Optional[int]:
     row = conn.execute(f"SELECT id FROM {table} WHERE {column} = ?", (value,)).fetchone()
     return row[0] if row else None
@@ -150,7 +186,22 @@ def main() -> None:
     methodist_id = get_id(conn, "users", "username", "m_sokolova") or 3
     import_id = ensure_import_user(conn)
 
-    # чистое состояние: в базе только программы с сайта
+    # 10 живых ссылок Яндекс.Диска (что реально отдал ucoz + ты залил на диск)
+    LIVE_DISK = {
+        "Адаптивное самбо": "https://disk.360.yandex.ru/d/LwNiwaTWAH7L2g",
+        "Интерьерная игрушка": "https://disk.360.yandex.ru/i/ZFUcK70AsC2vqg",
+        "Приглашение к творчеству": "https://disk.360.yandex.ru/d/Meq44hrLEpnavQ",
+        "Шерстяные фантазии": "https://disk.360.yandex.ru/i/vEJhOs3eKExvaQ",
+        "Текстильная графика": "https://disk.360.yandex.ru/i/nKZFY8RH9NEDXA",
+        "Волшебный крючок": "https://disk.360.yandex.ru/i/6ilb0zsIfiLthw",
+        "Волшебный мир дерева": "https://disk.360.yandex.ru/i/46KAlVbCv2beBQ",
+        "Я - парикмахер": "https://disk.360.yandex.ru/d/fVA3j_DrdHjjIA",
+        "Юный Эрудит": "https://disk.360.yandex.ru/i/yon-7dsNbQaoDg",
+        "Зажигаем звезды": "https://disk.360.yandex.ru/i/f5vJMKjJUSrykw",
+    }
+    DEAD_STATUSES = ["на модерации", "на доработке", "черновик"]
+
+    # чистое состояние: в базе только программы с сайта (живые + мёртвые 404)
     conn.execute("DELETE FROM modules")
     conn.execute("DELETE FROM groups")
     conn.execute("DELETE FROM programs")
@@ -164,41 +215,55 @@ def main() -> None:
         pairs = []
     print(f"Найдено программ на странице: {len(pairs)}")
 
+    # имена файлов — транслит названия (уникальные: повторы с суффиксом _2, _3)
+    file_names = unique_slugs([t for t, _ in pairs])
+
+    # чистим старые *.pdf (01.pdf и т.п.)
+    for old in FILES_DIR.glob("*.pdf"):
+        old.unlink()
+
     manifest = []
     added = not_downloaded = 0
-    for idx, (title, url) in enumerate(pairs, 1):
+    dead_idx = 0
+
+    for title, url in pairs:
         dkey, akey = dir_key(title), age_key(title)
         direction_name = DIR_BY_KEY[dkey]
         age = AGE_BY_KEY[akey]
         did = ensure_direction(conn, direction_name)
         tid = ensure_teacher(conn, did, direction_name)
         aid = get_id(conn, "age_groups", "label", age) or 2
-        fname = f"{idx:02d}.pdf"
+        fname = file_names[title] + ".pdf"
         fpath = FILES_DIR / fname
         ok = download(url, fpath)
-        if not ok:
+
+        if ok:
+            # живой файл: «принята» + ссылка на Диск (если уже залита)
+            status = "принята"
+            disk_link = LIVE_DISK.get(title, "")
+        else:
+            # на сайте есть, ucoz 404: файла нет, раскидываем по рабочим статусам
             not_downloaded += 1
+            status = DEAD_STATUSES[dead_idx % len(DEAD_STATUSES)]
+            dead_idx += 1
+            disk_link = ""
+
         conn.execute(
             """INSERT INTO programs
                    (title, direction_id, age_group_id, teacher_id, hours_per_week,
                     study_years, annotation, disk_link, status, submitted_by,
                     submitted_at, reviewed_by, reviewed_at)
-               VALUES (?, ?, ?, ?, 2, 1, ?, '', 'принята', ?, date('now'), ?, date('now'))""",
-            (title, did, aid, tid, f"Импорт с сайта РЦДО: {title}", import_id, methodist_id),
+               VALUES (?, ?, ?, ?, 2, 1, ?, ?, ?, ?, date('now'), ?, date('now'))""",
+            (title, did, aid, tid, f"Импорт с сайта РЦДО: {title}", disk_link, status,
+             import_id, methodist_id),
         )
         conn.commit()
         added += 1
-        note = fname if ok else "файл не скачался (404 на сайте)"
+        note = f"{fname} (скачался)" if ok else f"{fname} — 404, статус «{status}»"
         manifest.append((title, url, note))
-        print(f"[{added}] {title}" + ("" if ok else "  (файл не скачался)"))
+        print(f"[{added}] {title} -> {fname}  [{status}]" + ("" if ok else "  (404)"))
 
     # манифест «программа -> локальный файл» для загрузки на Яндекс.Диск
-    with open(FILES_DIR / "MANIFEST.txt", "w", encoding="utf-8") as f:
-        for title, url, note in manifest:
-            f.write(f"{title}\n  файл: {FILES_DIR / (note.split(' — ')[0] if note != 'уже в БД' else '')}\n  url: {url}\n  {note}\n\n")
-    print(f"\nДобавлено программ: {added}, файлов не скачалось: {not_downloaded}")
-    print(f"Манифест: {FILES_DIR / 'MANIFEST.txt'}")
-    conn.close()
 
 
 if __name__ == "__main__":

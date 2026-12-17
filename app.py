@@ -25,7 +25,7 @@ STATUSES = ("черновик", "на модерации", "на доработ�
 
 
 def hash_pw(password: str) -> str:
-    return hashlib.sha256(password.encode("utf-8")).hexdigest()
+    return hashlib.sha256(password.strip().encode("utf-8")).hexdigest()
 
 
 def user_taken(conn: sqlite3.Connection, username: str) -> bool:
@@ -37,15 +37,18 @@ def add_account(conn: sqlite3.Connection, username: str, full_name: str, passwor
     """Добавляет пользователя. Возвращает None при успехе или строку ошибки.
     Роль 'методист' здесь не проверяется — этот путь вызывается только из
     раздела «Сотрудники», который виден лишь методисту (см. page_methodist_users)."""
-    if not username.strip() or not full_name.strip() or not password:
+    uname = username.strip() if username else ""
+    fname = full_name.strip() if full_name else ""
+    pw = password.strip() if password else ""
+    if not uname or not fname or not pw:
         return "Заполните все поля."
-    if user_taken(conn, username):
+    if user_taken(conn, uname):
         return "Логин уже занят."
     if role not in ("сотрудник", "методист"):
         return "Недопустимая роль."
     conn.execute(
         "INSERT INTO users (username, full_name, role, password_hash) VALUES (?, ?, ?, ?)",
-        (username.strip(), full_name.strip(), role, hash_pw(password)),
+        (uname, fname, role, hash_pw(pw)),
     )
     conn.commit()
     return None
@@ -100,13 +103,15 @@ def pick_row(caption: str, options: list, key: str, fmt=lambda r: r.get("Про�
 
 
 def try_login(username: str, password: str) -> bool:
+    uname = username.strip() if username else ""
+    pw = password.strip() if password else ""
     row = get_conn().execute(
         "SELECT id, username, full_name, role, password_hash FROM users WHERE username = ?",
-        (username,),
+        (uname,),
     ).fetchone()
     if row is None:
         return False
-    if row["password_hash"] != hash_pw(password):
+    if row["password_hash"] != hash_pw(pw):
         return False
     st.session_state.logged_in = True
     st.session_state.user_id = row["id"]
@@ -156,6 +161,18 @@ def show_program_detail(conn: sqlite3.Connection, pid: int) -> None:
         st.markdown(f"Материалы: [открыть на Яндекс.Диске]({p['disk_link']})")
     else:
         st.info("Ссылка на материалы не прикреплена.")
+
+    can_edit = (st.session_state.role == "методист") or (
+        st.session_state.role == "сотрудник" and p["submitted_by"] == st.session_state.user_id
+    )
+    if can_edit:
+        new_link = st.text_input("Ссылка на материалы (сохранить в базу)",
+                                 value=p["disk_link"] or "", key=f"link_{pid}")
+        if st.button("Сохранить ссылку", key=f"save_link_{pid}"):
+            conn.execute("UPDATE programs SET disk_link = ? WHERE id = ?", (new_link.strip(), pid))
+            conn.commit()
+            set_flash("Ссылка на материалы сохранена в базе.")
+            st.rerun()
 
     mods = conn.execute(
         "SELECT name, hours, position FROM modules WHERE program_id = ? ORDER BY position",
